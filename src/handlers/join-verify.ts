@@ -338,7 +338,7 @@ registerRequest('group', 'join_verify', async (ctx) => {
 
     if (!approved) {
         logDebug(`[群管助手] 加群审核：${how}判定不通过，拒绝`);
-        await respond(false);
+        await respond(false, paramString(params, 'reject_reason', ''));
         return;
     }
     logDebug(`[群管助手] 加群审核：${how}判定通过，进入等级判断`);

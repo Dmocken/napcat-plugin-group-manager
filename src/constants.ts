@@ -642,6 +642,14 @@ export const FEATURES: FeatureMeta[] = [
                 hint: '达到上限直接拒绝，0 表示不检查',
             },
             {
+                key: 'reject_reason',
+                label: '审核不通过拒绝理由',
+                type: 'text',
+                default: '',
+                hint: '答案判定不通过时作为拒绝理由发给申请人；留空则使用 QQ 默认文案',
+                group: '提示文案',
+            },
+            {
                 key: 'duplicate_reason',
                 label: '重复加群拒绝理由',
                 type: 'text',
