@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 
-import { NeedPasswordError, downloadFile, request } from '@/lib/api';
+import { NeedPasswordError, downloadFile, request, restoreBackupContent } from '@/lib/api';
 import { TEXT_FIELDS } from '@/lib/constants';
 import { featureOrder, newProfile, normalizeProfile } from '@/lib/profile';
 import { isQq } from '@/lib/utils';
@@ -613,10 +613,8 @@ export const useStore = create<StoreState>()(
 
         importBackup: async (content) => {
             try {
-                const data = await request<{ restored: string[]; snapshot: string }>(
-                    '/backup/import',
-                    { method: 'POST', body: { content } },
-                );
+                // 大备份走分片上传：NapCat 的 express.json() 默认只收 100kb
+                const data = await restoreBackupContent(content);
                 await get().load();
                 void get().loadGroupData({ silent: true });
                 get().toast(`已恢复 ${data.restored?.length ?? 0} 个数据文件`);

@@ -423,13 +423,10 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
         }
     });
 
-    post('/backup/import', (req, res) => {
-        const body = (req.body ?? {}) as { content?: unknown };
-        if (typeof body.content !== 'string' || !body.content.trim()) {
-            return fail(res, 400, '备份内容为空');
-        }
+    /** 恢复结果统一出口：成功返回 restored/snapshot，失败带上原因 */
+    const applyRestoredBackup = (content: string, res: PluginHttpResponse): void => {
         try {
-            const result = restoreBackup(body.content);
+            const result = restoreBackup(content);
             if (!result.ok) return fail(res, 400, result.message ?? '恢复失败');
             ctx.logger.info(
                 `[群管助手] 已从备份恢复 ${result.restored?.length ?? 0} 个数据文件` +
@@ -443,6 +440,92 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
             ctx.logger.error('[群管助手] 恢复备份失败:', e);
             fail(res, 500, String(e));
         }
+    };
+
+    post('/backup/import', (req, res) => {
+        const body = (req.body ?? {}) as { content?: unknown };
+        if (typeof body.content !== 'string' || !body.content.trim()) {
+            return fail(res, 400, '备份内容为空');
+        }
+        applyRestoredBackup(body.content, res);
+    });
+
+    /**
+     * 大备份分片上传。
+     *
+     * NapCat WebUI 的 express.json() 用默认 100kb 限制，超过的请求体在进入插件路由前
+     * 就被拒掉（前端只能看到 "An unknown error occurred."），所以备份一旦变大，
+     * 单次 POST 必然失败。这里按片接收（每片是 UTF-8 字节的 base64），
+     * 全部到齐后拼回原始文本再走同一套 restoreBackup 逻辑。
+     *
+     * 暂存只存在内存里，不落盘：中途失败/超时不会动到现有数据。
+     */
+    interface PendingUpload {
+        parts: Array<Buffer | undefined>;
+        total: number;
+        received: number;
+        size: number;
+        updatedAt: number;
+    }
+    const pendingUploads = new Map<string, PendingUpload>();
+    const UPLOAD_TTL_MS = 10 * 60 * 1000;
+    const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+    /** 单片 base64 上限（约 61KB 原文），加上 JSON 外壳仍远低于 100kb */
+    const MAX_CHUNK_B64 = 82 * 1024;
+
+    post('/backup/import/chunk', (req, res) => {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const uploadId = typeof body.uploadId === 'string' ? body.uploadId : '';
+        const data = typeof body.data === 'string' ? body.data : '';
+        const index = Number(body.index);
+        const total = Number(body.total);
+
+        if (!uploadId || uploadId.length > 64 || !data) {
+            return fail(res, 400, '分片参数不完整');
+        }
+        if (!Number.isInteger(index) || !Number.isInteger(total) || total < 1 || total > 4096 || index < 0 || index >= total) {
+            return fail(res, 400, '分片序号不合法');
+        }
+        if (data.length > MAX_CHUNK_B64) {
+            return fail(res, 400, '单个分片过大');
+        }
+
+        const now = Date.now();
+        for (const [key, item] of pendingUploads) {
+            if (now - item.updatedAt > UPLOAD_TTL_MS) pendingUploads.delete(key);
+        }
+
+        let upload = pendingUploads.get(uploadId);
+        if (!upload) {
+            upload = { parts: new Array(total), total, received: 0, size: 0, updatedAt: now };
+            pendingUploads.set(uploadId, upload);
+        } else if (upload.total !== total) {
+            return fail(res, 400, '分片总数与首次上传不一致');
+        }
+
+        // 同一片重复到达（重试）按幂等处理
+        if (upload.parts[index]) {
+            upload.updatedAt = now;
+            return res.json({ code: 0, data: { received: upload.received, total: upload.total } });
+        }
+
+        const buf = Buffer.from(data, 'base64');
+        upload.size += buf.length;
+        if (upload.size > MAX_UPLOAD_BYTES) {
+            pendingUploads.delete(uploadId);
+            return fail(res, 400, '备份文件过大');
+        }
+
+        upload.parts[index] = buf;
+        upload.received += 1;
+        upload.updatedAt = now;
+
+        if (upload.received < upload.total) {
+            return res.json({ code: 0, data: { received: upload.received, total: upload.total } });
+        }
+
+        pendingUploads.delete(uploadId);
+        applyRestoredBackup(Buffer.concat(upload.parts as Buffer[]).toString('utf-8'), res);
     });
 
     /* ---------------- 群数据：禁言记录 ---------------- */

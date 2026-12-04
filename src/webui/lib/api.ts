@@ -105,3 +105,53 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (json && json.code === 0) return json.data as T;
     throw new Error(json?.message || '请求失败');
 }
+
+/* ---------------- 大文件分片上传 ---------------- */
+
+/**
+ * NapCat WebUI 的 express.json() 用默认 100kb 上限，超出的请求体在进入插件路由前
+ * 就被拒掉（页面上只看到 "An unknown error occurred."）。备份会随群数/成员数增长，
+ * 超过这个量级时必须切成小片上传。
+ */
+const CHUNK_BYTES = 32 * 1024;
+/** 小于这个体积直接一次 POST，省掉多次往返 */
+const SINGLE_POST_LIMIT = 48 * 1024;
+
+function toBase64(bytes: Uint8Array): string {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+}
+
+function newUploadId(): string {
+    const cryptoObj = globalThis.crypto as Crypto | undefined;
+    if (cryptoObj?.randomUUID) return cryptoObj.randomUUID();
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export interface RestoreBackupResult {
+    restored: string[];
+    snapshot: string;
+}
+
+/** 恢复备份：小备份单次提交，大备份切片上传后由服务端拼回 */
+export async function restoreBackupContent(content: string): Promise<RestoreBackupResult> {
+    const bytes = new TextEncoder().encode(content);
+    if (bytes.length <= SINGLE_POST_LIMIT) {
+        return request<RestoreBackupResult>('/backup/import', { method: 'POST', body: { content } });
+    }
+
+    const total = Math.ceil(bytes.length / CHUNK_BYTES);
+    const uploadId = newUploadId();
+    let result: RestoreBackupResult = { restored: [], snapshot: '' };
+    for (let index = 0; index < total; index++) {
+        const chunk = bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES);
+        result = await request<RestoreBackupResult>('/backup/import/chunk', {
+            method: 'POST',
+            body: { uploadId, index, total, data: toBase64(chunk) },
+        });
+    }
+    return result;
+}
