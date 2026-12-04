@@ -17,6 +17,7 @@ import { parseAiVerdict, testAiConnection } from './ai-judge';
 import { beginActivity, noteActivitySent, withActivity } from '../core/activity';
 import { at, callAction, seg, type Seg } from '../core/messages';
 import { isPluginEnabled } from '../core/permission';
+import { buildBackup, restoreBackup } from '../core/backup';
 import { findProfileByGroup, newProfile, saveProfiles, validateProfiles } from '../core/profiles';
 import { randomInt } from '../core/utils';
 import {
@@ -409,6 +410,39 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
 
     get('/data/files', (_req, res) => {
         res.json({ code: 0, data: { dataPath: getDataDir(), files: listDataFiles() } });
+    });
+
+    /* ---------------- 备份 / 恢复（config + 全部业务数据，不含日志） ---------------- */
+
+    get('/backup/export', (_req, res) => {
+        try {
+            res.json({ code: 0, data: buildBackup() });
+        } catch (e) {
+            ctx.logger.error('[群管助手] 生成备份失败:', e);
+            fail(res, 500, String(e));
+        }
+    });
+
+    post('/backup/import', (req, res) => {
+        const body = (req.body ?? {}) as { content?: unknown };
+        if (typeof body.content !== 'string' || !body.content.trim()) {
+            return fail(res, 400, '备份内容为空');
+        }
+        try {
+            const result = restoreBackup(body.content);
+            if (!result.ok) return fail(res, 400, result.message ?? '恢复失败');
+            ctx.logger.info(
+                `[群管助手] 已从备份恢复 ${result.restored?.length ?? 0} 个数据文件` +
+                    (result.snapshot ? `（恢复前快照：${result.snapshot}）` : ''),
+            );
+            res.json({
+                code: 0,
+                data: { restored: result.restored ?? [], snapshot: result.snapshot ?? '' },
+            });
+        } catch (e) {
+            ctx.logger.error('[群管助手] 恢复备份失败:', e);
+            fail(res, 500, String(e));
+        }
     });
 
     /* ---------------- 群数据：禁言记录 ---------------- */

@@ -97,6 +97,28 @@ export function readLogFile(name: string): string {
     }
 }
 
+/** 读取 data 目录下任意文本文件（备份用）；不存在或读失败返回空串 */
+export function readDataText(name: string): string {
+    return readLogFile(name);
+}
+
+/**
+ * 原子写入 data 目录下的文本文件：先写临时文件再替换，避免写一半留下坏文件。
+ * Windows 上目标已存在时 rename 可能失败，此时先删再改名。
+ */
+export function writeDataText(name: string, text: string): void {
+    const file = dataFile(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, text, 'utf-8');
+    try {
+        fs.renameSync(tmp, file);
+    } catch {
+        fs.rmSync(file, { force: true });
+        fs.renameSync(tmp, file);
+    }
+}
+
 /**
  * 删除日志文件（下次写入会自动重建）。
  * 权限不足 / 被占用时抛出错误，由调用方回给界面，不静默失败。

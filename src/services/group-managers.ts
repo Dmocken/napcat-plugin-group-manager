@@ -56,6 +56,11 @@ interface CacheFile {
 
 let cache: Record<string, CacheEntry> | null = null;
 
+/** 恢复备份后清空内存缓存，下次访问重新从文件加载 */
+export function resetGroupManagersCache(): void {
+    cache = null;
+}
+
 /** 规范化一条用户记录；号码为空时返回 null */
 function normalizeUser(raw: unknown): ManagerUser | null {
     if (!raw || typeof raw !== 'object') return null;

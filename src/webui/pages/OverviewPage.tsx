@@ -1,5 +1,5 @@
 import { Check, Copy, Search, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActivityLogPanel } from '@/components/ActivityLogPanel';
 import { ErrorLogPanel } from '@/components/ErrorLogPanel';
@@ -283,6 +283,10 @@ export function OverviewPage(): React.JSX.Element {
     const global = useStore((s) => s.global);
     const lastSavedAt = useStore((s) => s.lastSavedAt);
     const toast = useStore((s) => s.toast);
+    const exportBackup = useStore((s) => s.exportBackup);
+    const importBackup = useStore((s) => s.importBackup);
+    const askConfirm = useStore((s) => s.askConfirm);
+    const backupInputRef = useRef<HTMLInputElement>(null);
     const liveUptime = useLiveUptime(status?.uptimeSeconds, status?.serverTime);
     const uptime = liveUptime === undefined ? (status?.uptime ?? '—') : formatUptime(liveUptime);
 
@@ -336,6 +340,21 @@ export function OverviewPage(): React.JSX.Element {
             return;
         }
         toast('复制失败，请手动选中路径', 'err');
+    };
+
+    const pickBackup = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        const content = await file.text();
+        const ok = await askConfirm(
+            '从备份恢复',
+            `将用「${file.name}」覆盖当前全部配置与业务数据。\n` +
+                '恢复前会自动在 data/backups 留一份快照。确定继续？',
+            'danger',
+        );
+        if (!ok) return;
+        await importBackup(content);
     };
 
     return (
@@ -453,8 +472,28 @@ export function OverviewPage(): React.JSX.Element {
                         {status?.dataPath ?? '—'}
                     </p>
                     <p className="mt-3 text-[11px] leading-relaxed text-subtle">
-                        备份与迁移直接操作该目录下的配置文件。
+                        备份包含配置与全部业务数据（不含日志）；恢复会覆盖现有数据，恢复前会在
+                        data/backups 自动留一份快照。
                     </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <Button size="sm" onClick={() => void exportBackup()}>
+                            下载备份
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => backupInputRef.current?.click()}
+                        >
+                            从备份恢复
+                        </Button>
+                        <input
+                            ref={backupInputRef}
+                            type="file"
+                            accept="application/json,.json"
+                            className="hidden"
+                            onChange={(e) => void pickBackup(e)}
+                        />
+                    </div>
                 </Panel>
             </div>
 

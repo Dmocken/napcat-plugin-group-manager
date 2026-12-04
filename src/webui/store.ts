@@ -151,6 +151,10 @@ interface StoreState {
     exportDupSnapshot: (groupIds: string[]) => Promise<DupExportResult | null>;
     /** 下载当前快照文件到本地（备份 / 换机迁移） */
     downloadDupSnapshot: () => Promise<void>;
+    /** 下载完整数据备份（配置 + 全部业务数据，不含日志） */
+    exportBackup: () => Promise<void>;
+    /** 从备份文件内容恢复（覆盖现有数据）；成功返回 true */
+    importBackup: (content: string) => Promise<boolean>;
     /** 导入快照文件内容（覆盖当前快照，可为 bot 不在的群补充名单） */
     importDupSnapshot: (content: string) => Promise<void>;
     /** 清理快照文件 */
@@ -580,6 +584,46 @@ export const useStore = create<StoreState>()(
                 get().toast('快照已下载');
             } catch (error) {
                 get().handleError(error, '下载失败：');
+            }
+        },
+
+        exportBackup: async () => {
+            try {
+                const bundle = await request<Record<string, unknown>>('/backup/export');
+                const text = JSON.stringify(bundle, null, 2);
+                const blob = new Blob([text], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const d = new Date();
+                const p = (n: number): string => String(n).padStart(2, '0');
+                const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(
+                    d.getHours(),
+                )}${p(d.getMinutes())}${p(d.getSeconds())}`;
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `group-manager-backup-${stamp}.json`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                get().toast('备份已下载');
+            } catch (error) {
+                get().handleError(error, '备份失败：');
+            }
+        },
+
+        importBackup: async (content) => {
+            try {
+                const data = await request<{ restored: string[]; snapshot: string }>(
+                    '/backup/import',
+                    { method: 'POST', body: { content } },
+                );
+                await get().load();
+                void get().loadGroupData({ silent: true });
+                get().toast(`已恢复 ${data.restored?.length ?? 0} 个数据文件`);
+                return true;
+            } catch (error) {
+                get().handleError(error, '恢复失败：');
+                return false;
             }
         },
 

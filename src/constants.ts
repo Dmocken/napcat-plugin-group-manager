@@ -645,7 +645,7 @@ export const FEATURES: FeatureMeta[] = [
                 key: 'reject_reason',
                 label: '审核不通过拒绝理由',
                 type: 'text',
-                default: '',
+                default: '请完成人机验证❌️',
                 hint: '答案判定不通过时作为拒绝理由发给申请人；留空则使用 QQ 默认文案',
                 group: '提示文案',
             },
